@@ -32,6 +32,11 @@ class PagesTest(ApiTestCase):
         self.assertIn('id="h-stores"', self.html("/groups"))
         self.assertIn('href="/groups#h-stores"', self.html("/import"))
 
+    def test_import_liga_para_a_consulta_publica_da_sef_sc(self):
+        self.assertIn(
+            'href="https://sat.sef.sc.gov.br/tax.net/Sat.Dfe.Web/Consultas/ConsultaNotaCidadao.aspx"',
+            self.html("/import"))
+
     def test_import_tem_viewport_e_linka_o_css_unico_servido(self):
         body = self.html("/import")
         self.assertIn('name="viewport"', body)
