@@ -275,8 +275,45 @@ def migration_6(conn: sqlite3.Connection, _data_dir: Path | None, _legacy_dir: P
     conn.execute("CREATE TABLE shopping_checks (name TEXT PRIMARY KEY)")
 
 
+def migration_7(conn: sqlite3.Connection, _data_dir: Path | None, _legacy_dir: Path | None) -> None:
+    """Nome amigável e imagem dos produtos (ver product_info).
+
+    Imagens ficam no banco, para o backup (VACUUM INTO) levá-las junto, e são
+    endereçadas pelo hash do conteúdo. Os grupos são regravados a cada
+    PUT /api/groups, com ids novos: os dados deles ficam por nome, sem chave estrangeira.
+    """
+    conn.execute(
+        """
+CREATE TABLE product_images (
+    hash TEXT PRIMARY KEY,           -- sha256 do conteúdo, em hexadecimal
+    mime TEXT NOT NULL,
+    data BLOB NOT NULL
+)
+"""
+    )
+    conn.execute(
+        """
+CREATE TABLE ref_info (
+    cnpj_root    TEXT NOT NULL,
+    product_code TEXT NOT NULL,
+    display_name TEXT,               -- NULL: usa a descrição da nota
+    image_hash   TEXT,               -- em product_images
+    PRIMARY KEY (cnpj_root, product_code)
+)
+"""
+    )
+    conn.execute(
+        """
+CREATE TABLE group_info (
+    name       TEXT PRIMARY KEY,     -- product_groups.name
+    image_hash TEXT NOT NULL         -- em product_images
+)
+"""
+    )
+
+
 # A posição na lista é o número da versão: a primeira migração leva à versão 1.
-MIGRATIONS = (migration_1, migration_2, migration_3, migration_4, migration_5, migration_6)
+MIGRATIONS = (migration_1, migration_2, migration_3, migration_4, migration_5, migration_6, migration_7)
 
 
 def user_version(conn: sqlite3.Connection) -> int:

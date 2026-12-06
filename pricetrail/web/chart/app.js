@@ -101,7 +101,7 @@ function fillOptions() {
   });
   const previous = select.value;
   select.replaceChildren(...entries.map(({ product, index, count }) => {
-    const label = `${product.description} (${product.code.length > 24 ? product.code.slice(0, 21) + "…" : product.code}) · ${count} ${count === 1 ? "compra" : "compras"}`;
+    const label = `${product.name} (${product.code.length > 24 ? product.code.slice(0, 21) + "…" : product.code}) · ${count} ${count === 1 ? "compra" : "compras"}`;
     return new Option(label, index);
   }));
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
@@ -216,7 +216,7 @@ function renderChart(product) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `Preço de ${product.description} ao longo do tempo`);
+  svg.setAttribute("aria-label", `Preço de ${product.name} ao longo do tempo`);
   chart.prepend(svg);
 
   const innerWidth = width - MARGIN.left - MARGIN.right;
@@ -348,8 +348,12 @@ function render() {
   // Todo o resto da página enxerga só as compras dentro do intervalo de datas.
   const product = { ...original, purchases: purchasesIn(original, dateRange()) };
   renderVariation(product.purchases);
-  el("title").textContent = product.description;
-  el("subtitle").textContent = `${product.seller} · código ${product.code} · preço por ${product.unit}, em R$`;
+  el("title").textContent = product.name;
+  el("photo").hidden = !product.image;
+  if (product.image) el("photo").src = product.image;
+  else el("photo").removeAttribute("src");
+  const onNote = product.name !== product.description ? `${product.description} · ` : "";
+  el("subtitle").textContent = `${onNote}${product.seller} · código ${product.code} · preço por ${product.unit}, em R$`;
   renderCheck(product);
   renderChart(product);
   renderTable(product);
@@ -365,7 +369,7 @@ async function start() {
   for (const product of products) {
     for (const purchase of product.purchases) purchase.date = new Date(purchase.issued_at);
     // Texto da busca, normalizado uma vez só e não a cada tecla.
-    product.haystack = normalize(`${product.description} ${product.code} ${product.seller}`);
+    product.haystack = normalize(`${product.name} ${product.description} ${product.code} ${product.seller}`);
   }
 
   search.addEventListener("input", fillOptions);

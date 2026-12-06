@@ -2,6 +2,8 @@
 import sqlite3
 from datetime import date
 
+from . import catalog, product_info
+
 WINDOW_MONTHS = 6
 # Nome da unidade impressa na nota -> como a página mostra o preço.
 PER_LABEL = {"KG": "kg", "UND": "und", "MCO": "maço", "PCT": "pacote", "BDJ": "bandeja"}
@@ -89,13 +91,39 @@ def average_price(conn: sqlite3.Connection, description: str, since: date) -> di
     return {"price": round(row["price"], 2), "n": row["n"], "per": PER_LABEL.get(row["unit"], row["unit"].lower())}
 
 
+# Referências com essa descrição exata, da compra mais recente para a mais antiga.
+REFS_QUERY = """
+SELECT substr(seller_cnpj, 1, 8) || ':' || product_code AS ref
+FROM price_history WHERE description = ?
+GROUP BY ref ORDER BY MAX(issued_at) DESC
+"""
+
+
+def image_for(conn: sqlite3.Connection, description: str, info: product_info.Info,
+              groups: dict[str, list[str]], owner: dict[str, str]) -> str | None:
+    """Imagem do produto (grupo ou referência) da descrição; a primeira que houver, da compra mais recente.
+
+    owner: grupo de cada referência agrupada.
+    """
+    for (ref,) in conn.execute(REFS_QUERY, (description,)):
+        group = owner.get(ref)
+        image = info.group_image(group, groups[group]) if group else info.ref_image(ref)
+        if image:
+            return image
+    return None
+
+
 def build_list(conn: sqlite3.Connection) -> dict:
     since = months_ago(today(), WINDOW_MONTHS)
+    info = product_info.load(conn)
+    groups = catalog.list_groups(conn)
+    owner = {ref: name for name, refs in groups.items() for ref in refs}
     sections = []
     for title, items in SECTIONS:
         rows = []
         for spec in items:
-            row = {"name": spec["name"], "qty": spec["qty"], "price": None, "per": None, "n": 0, "alt": None}
+            row = {"name": spec["name"], "qty": spec["qty"], "price": None, "per": None, "n": 0, "alt": None,
+                   "image": image_for(conn, spec["description"], info, groups, owner) if spec["description"] else None}
             found = average_price(conn, spec["description"], since) if spec["description"] else None
             if found:
                 row.update(price=found["price"], per=spec["per"] or found["per"], n=found["n"])

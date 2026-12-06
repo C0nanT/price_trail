@@ -46,6 +46,12 @@ function itemRow(item) {
       .finally(() => { pending -= 1; });
   });
   label.append(box, text);
+  if (item.image) {
+    const photo = document.createElement("img");
+    Object.assign(photo, { src: item.image, alt: "", loading: "lazy", width: 48, height: 48 });
+    photo.className = "h-12 w-12 shrink-0 rounded border border-line bg-white object-contain";
+    label.append(photo);
+  }
   li.append(label);
   return li;
 }

@@ -7,14 +7,15 @@ import re
 import sqlite3
 from pathlib import Path
 
-from flask import Flask, abort, g, jsonify, request, send_file
+from flask import Flask, abort, g, jsonify, make_response, request, send_file
 
-from . import auth, catalog, importer, shopping
+from . import auth, catalog, importer, product_info, shopping
 from .db import connect, open_connection
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 ACCESS_KEY_RE = re.compile(r"[0-9]{44}")
+IMAGE_HASH_RE = re.compile(r"[0-9a-f]{64}")
 MAX_UPLOAD_MB = 20
 MAX_UPLOAD_FILES = 50
 APP_HEADER = "X-Pricetrail"  # enviado pela página /import
@@ -186,6 +187,57 @@ def create_app(db_path: Path, data_dir: Path, legacy_dir: Path | None = None) ->
         já foi conferido em refuse_foreign_origin.
         """
         return request.headers.get(APP_HEADER) == "1"
+
+    @app.get("/produtos")
+    def products_page():
+        return app.send_static_file("produtos/index.html")
+
+    @app.get("/api/product-info")
+    def product_entries():
+        return jsonify(catalog.list_product_entries(db()))
+
+    def change_product_info(change):
+        """Corpo JSON {"kind": "group"|"ref", "key": ..., ...}; responde com a lista atualizada."""
+        if not request.is_json:
+            return jsonify(error="Envie o corpo como application/json."), 415
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error='Esperado {"kind": ..., "key": ...}.'), 422
+        try:
+            change(db(), body)
+        except product_info.ProductInfoError as error:
+            return jsonify(error=str(error)), 422
+        return jsonify(catalog.list_product_entries(db()))
+
+    def save_name(conn, body):
+        if body.get("kind") == product_info.GROUP:
+            product_info.rename_group(conn, body.get("key"), body.get("name"))
+        elif body.get("kind") == product_info.REF:
+            product_info.set_ref_name(conn, body.get("key"), body.get("name"))
+        else:
+            raise product_info.ProductInfoError('o tipo deve ser "group" ou "ref"')
+
+    @app.put("/api/product-info/name")
+    def put_product_name():
+        return change_product_info(save_name)
+
+    @app.put("/api/product-info/image")
+    def put_product_image():
+        return change_product_info(
+            lambda conn, body: product_info.set_image(conn, body.get("kind"), body.get("key"), body.get("image"))
+        )
+
+    @app.get("/api/product-image/<image_hash>")
+    def product_image(image_hash: str):
+        row = product_info.find_image(db(), image_hash) if IMAGE_HASH_RE.fullmatch(image_hash) else None
+        if row is None:
+            abort(404)
+        response = make_response(bytes(row["data"]))
+        response.headers["Content-Type"] = row["mime"]
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        # O endereço é o hash do conteúdo: a imagem nunca muda nele.
+        response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        return response
 
     @app.get("/import")
     def import_page():

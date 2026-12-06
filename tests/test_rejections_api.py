@@ -107,6 +107,8 @@ class RejectionMigrationTests(ApiTestCase):
         conn.execute("DROP TABLE login_attempts")
         conn.execute("DROP TABLE login_failures")
         conn.execute("DROP TABLE shopping_checks")
+        for table in ("product_images", "ref_info", "group_info"):
+            conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version = 2")
         conn.commit()
         conn.close()

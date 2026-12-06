@@ -18,13 +18,14 @@ class CatalogTests(ApiTestCase):
         self.import_data()
         self.assertEqual(self.catalog(), {
             "products": [{
-                "ref": REF, "code": "10", "description": "DET YPE", "unit": "UND",
+                "ref": REF, "code": "10", "description": "DET YPE", "name": None, "image": None, "unit": "UND",
                 "store": "Atacadão", "purchases": 1, "min": 5.0, "max": 5.0,
             }],
             "suggestions": [],
             "rejections": [],
             "price_ratio_warn": 1.5,
             "groups": {"Detergente": [REF]},
+            "group_images": {},
             "notes": {REF: [{
                 "date": "2026-10-02", "number": 7, "file": "a.pdf", "href": note_url(7),
                 "quantity": 1.0, "price": 5.0,
@@ -88,8 +89,8 @@ class CatalogTests(ApiTestCase):
         self.assertEqual(suggestion["refs"], ["75315333:1", "75315333:2"])
 
     def test_banco_vazio(self):
-        self.assertEqual(self.catalog(), {"products": [], "suggestions": [], "groups": {}, "notes": {}, "rejections": [],
-                                          "price_ratio_warn": 1.5})
+        self.assertEqual(self.catalog(), {"products": [], "suggestions": [], "groups": {}, "group_images": {}, "notes": {},
+                                          "rejections": [], "price_ratio_warn": 1.5})
 
     def test_recusa_outro_host(self):
         response = self.client().get("/api/catalog", headers={"Host": "evil.example"})

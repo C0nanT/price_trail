@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from pricetrail import importer, nfce
-from pricetrail.db import SCHEMA, MigrationError, connect
+from pricetrail.db import MIGRATIONS, SCHEMA, MigrationError, connect
 from tests.api_case import ApiTestCase, item
 from tests.fixtures import make_text
 
@@ -17,6 +17,8 @@ class ProductsTests(ApiTestCase):
         self.assertEqual(self.products(), [{
             "code": "10",
             "description": "DET YPE",
+            "name": "DET YPE",
+            "image": None,
             "unit": "UND",
             "seller": "ATACADAO S.A.",
             "stores": ["ATACADAO S.A."],
@@ -183,13 +185,15 @@ class MigrationTests(ApiTestCase):
         conn.execute("DROP TABLE login_attempts")
         conn.execute("DROP TABLE login_failures")
         conn.execute("DROP TABLE shopping_checks")
+        for table in ("product_images", "ref_info", "group_info"):
+            conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version = 3")
         conn.commit()
         conn.close()
         self.assertEqual(self.products()[0]["description"], "Detergente")
         conn = sqlite3.connect(self.db)
         self.addCleanup(conn.close)
-        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 6)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
         # O índice serve ao join dos grupos e ao ON DELETE CASCADE de product_groups.
         plan = " ".join(row[3] for row in conn.execute(
             "EXPLAIN QUERY PLAN SELECT * FROM group_refs WHERE group_id = 1"))

@@ -10,6 +10,7 @@ let byRef = new Map();
 let priceRatioWarn = Infinity; // vem da API, a mesma regra dos avisos das sugestões
 
 let groups = {}; // nome -> [referências]
+let groupImages = {}; // nome do grupo -> URL da imagem (editada em /produtos)
 let selected = new Set();
 let nameTouched = false;
 let dirty = false; // há edição que o servidor ainda não confirmou
@@ -62,6 +63,20 @@ const META = "text-sm text-muted tabular-nums";
 const SMALL_BTN = "btn min-h-touch px-3 text-sm";
 const DANGER_BTN = `${SMALL_BTN} border-up text-up`;
 
+// Nome amigável (de /produtos) ou a descrição da nota.
+const label = (p) => p.name ?? p.description;
+
+function thumb(src) {
+  return make("img", { src, alt: "", loading: "lazy", width: 40, height: 40, className: "h-10 w-10 shrink-0 rounded border border-line bg-white object-contain" });
+}
+
+// Título do produto: nome amigável, com a descrição da nota embaixo quando são diferentes.
+function productTitle(p) {
+  const title = make("div", { className: "break-words", textContent: label(p) });
+  if (!p.name) return title;
+  return make("div", {}, title, make("div", { className: "break-words text-sm text-muted", textContent: `na nota: ${p.description}` }));
+}
+
 const qtyFormat = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 
 // "Notas (N)": abre a lista de notas onde o produto aparece, cada uma com link para o PDF.
@@ -103,9 +118,9 @@ function renderProducts() {
   const shown = products.filter((p) => {
     if (store && p.store !== store) return false;
     if (onlyFree && taken.has(p.ref) && !selected.has(p.ref)) return false;
-    const hay = normalize(`${p.description} ${p.code} ${p.store}`);
+    const hay = normalize(`${p.name ?? ""} ${p.description} ${p.code} ${p.store}`);
     return terms.every((t) => hay.includes(t));
-  }).sort((a, b) => a.description.localeCompare(b.description, "pt-BR") || a.code.localeCompare(b.code));
+  }).sort((a, b) => label(a).localeCompare(label(b), "pt-BR") || a.code.localeCompare(b.code));
   el("count").textContent = `${shown.length} de ${products.length}`;
 
   el("products").replaceChildren(...shown.map((p) => {
@@ -114,9 +129,10 @@ function renderProducts() {
     const meta = make("div", { className: META, textContent: metaText(p) });
     if (taken.has(p.ref)) meta.append(" ", make("span", { className: "badge bg-raised text-muted", textContent: `em: ${taken.get(p.ref)}` }));
     // A linha inteira é o label: tocar em qualquer ponto marca ou desmarca.
-    const label = make("label", { className: "flex min-h-touch cursor-pointer items-start gap-3 p-3" },
-      box, make("div", { className: "min-w-0 flex-1" }, make("div", { className: "break-words", textContent: p.description }), meta));
-    return make("li", { className: selected.has(p.ref) ? "bg-raised" : "" }, label, notesBlock(p.ref));
+    const row = make("label", { className: "flex min-h-touch cursor-pointer items-start gap-3 p-3" },
+      box, make("div", { className: "min-w-0 flex-1" }, productTitle(p), meta));
+    if (p.image) row.append(thumb(p.image));
+    return make("li", { className: selected.has(p.ref) ? "bg-raised" : "" }, row, notesBlock(p.ref));
   }));
 }
 
@@ -147,14 +163,14 @@ function renderDraft() {
     remove.addEventListener("click", () => toggle(p.ref, false));
     return make("li", {},
       make("div", { className: "flex items-start gap-3 p-3" },
-        make("div", { className: "min-w-0 flex-1" }, make("div", { className: "break-words", textContent: p.description }),
+        make("div", { className: "min-w-0 flex-1" }, productTitle(p),
           make("div", { className: META, textContent: metaText(p) })), remove),
       notesBlock(p.ref));
   }));
   const warnings = draftWarnings(items);
   el("draft-warn").hidden = warnings.length === 0;
   el("draft-warn").textContent = warnings.join(" ");
-  if (!nameTouched) el("name").value = items.length ? items[0].description : "";
+  if (!nameTouched) el("name").value = items.length ? label(items[0]) : "";
   el("create").disabled = items.length < 2 || !el("name").value.trim();
   el("selection-bar").hidden = items.length === 0;
   el("selection-count").textContent = `${items.length} ${items.length === 1 ? "selecionado" : "selecionados"}`;
@@ -229,6 +245,11 @@ function renameGroup(oldName, input) {
   const renamed = {};
   for (const [key, refs] of Object.entries(groups)) renamed[key === oldName ? name : key] = refs;
   groups = renamed;
+  // O servidor leva a imagem junto (mesmas referências, nome novo); aqui só acompanha.
+  if (groupImages[oldName]) {
+    groupImages[name] = groupImages[oldName];
+    delete groupImages[oldName];
+  }
   persist();
   renderAll();
 }
@@ -256,10 +277,12 @@ function renderGroups() {
         renderAll();
       });
       // A curadoria restaurada pode citar produto que ainda não tem nota importada.
-      const text = p ? `${p.description} · cód. ${p.code} · ${p.unit} · ${priceText(p)}` : `${ref} (sem nota importada)`;
+      const text = p ? `${label(p)} · cód. ${p.code} · ${p.unit} · ${priceText(p)}` : `${ref} (sem nota importada)`;
       return make("li", { className: "py-1" }, make("div", { className: "flex items-center justify-between gap-2 text-sm" }, make("span", { className: "break-words", textContent: text }), remove), notesBlock(ref));
     });
-    return make("li", { className: "rounded-lg border border-line p-3" }, make("header", { className: "mb-2 flex items-center gap-2" }, nameInput, del), make("ul", { className: "divide-y divide-line" }, ...members));
+    const header = make("header", { className: "mb-2 flex items-center gap-2" }, nameInput, del);
+    if (groupImages[name]) header.prepend(thumb(groupImages[name]));
+    return make("li", { className: "rounded-lg border border-line p-3" }, header, make("ul", { className: "divide-y divide-line" }, ...members));
   }));
 }
 
@@ -274,6 +297,7 @@ function applyCatalog(data) {
   priceRatioWarn = data.price_ratio_warn;
   byRef = new Map(products.map((p) => [p.ref, p]));
   groups = structuredClone(data.groups);
+  groupImages = { ...(data.group_images ?? {}) };
 }
 
 // ---- ligação ----

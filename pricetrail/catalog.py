@@ -8,6 +8,7 @@ import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
+from . import product_info
 from .db import canonical_pair, is_cnpj_root, parse_ref
 from .pdfs import resolve_in_data
 
@@ -34,16 +35,25 @@ ORDER BY h.issued_at
 
 
 def list_products(conn: sqlite3.Connection) -> list[dict]:
-    """Um produto por (raiz do CNPJ, código, unidade), ou por (grupo, unidade)."""
+    """Um produto por (raiz do CNPJ, código, unidade), ou por (grupo, unidade).
+
+    name e image são os do grupo ou da referência (ver product_info); description
+    é o nome do grupo ou a descrição da nota.
+    """
+    info = product_info.load(conn)
+    groups = list_groups(conn)
     products: dict[tuple, dict] = {}
     for row in conn.execute(PURCHASES_QUERY):
         group = row["group_name"]
         key = (group, row["unit"]) if group else (row["seller_root"], row["product_code"], row["unit"])
+        ref = f"{row['seller_root']}:{row['product_code']}"
         product = products.setdefault(
             key,
             {
                 "code": row["product_code"],
                 "description": group or row["description"],
+                "name": group or info.ref_name(ref, row["description"]),
+                "image": info.group_image(group, groups.get(group, [])) if group else info.ref_image(ref),
                 "unit": row["unit"],
                 "sellers": [],
                 "stores": [],
@@ -75,7 +85,7 @@ def list_products(conn: sqlite3.Connection) -> list[dict]:
         product["seller"] = ", ".join(product.pop("sellers"))
     return sorted(
         products.values(),
-        key=lambda product: (-len(product["purchases"]), product["description"]),
+        key=lambda product: (-len(product["purchases"]), product["name"]),
     )
 
 
@@ -217,8 +227,12 @@ def load_product_rows(conn: sqlite3.Connection) -> list[dict]:
     ]
 
 
-def list_ref_products(rows: list[dict]) -> list[dict]:
-    """Um produto por referência raiz:código, com a descrição mais recente."""
+def list_ref_products(rows: list[dict], info: product_info.Info | None = None) -> list[dict]:
+    """Um produto por referência raiz:código, com a descrição mais recente.
+
+    name é o nome amigável (None se não houver) e image a URL da imagem da referência.
+    """
+    info = info or product_info.Info()
     products: dict[str, dict] = {}
     for row in sorted(rows, key=lambda r: r["last"]):
         ref = f"{row['cnpj'][:8]}:{row['code']}"
@@ -236,6 +250,8 @@ def list_ref_products(rows: list[dict]) -> list[dict]:
             "ref": product["ref"],
             "code": product["code"],
             "description": product["description"],
+            "name": info.names.get(product["ref"]),
+            "image": info.ref_image(product["ref"]),
             "unit": "/".join(product["units"]),
             "store": product["store"],
             "purchases": product["purchases"],
@@ -288,7 +304,11 @@ def replace_groups(conn: sqlite3.Connection, pairs: list[tuple[str, object]]) ->
 
 
 def _write_groups(conn: sqlite3.Connection, groups: list[tuple[str, list[str]]]) -> None:
-    """Troca os grupos sem fechar a transação, para quem precisa de mais escritas junto."""
+    """Troca os grupos sem fechar a transação, para quem precisa de mais escritas junto.
+
+    A imagem de um grupo segue o nome; num grupo renomeado, segue as mesmas referências.
+    """
+    before = {name: frozenset(refs) for name, refs in list_groups(conn).items()}
     conn.execute("DELETE FROM product_groups")  # group_refs sai junto, por cascata
     for name, refs in groups:
         group_id = conn.execute("INSERT INTO product_groups (name) VALUES (?)", (name,)).lastrowid
@@ -296,6 +316,7 @@ def _write_groups(conn: sqlite3.Connection, groups: list[tuple[str, list[str]]])
             "INSERT INTO group_refs (group_id, cnpj_root, product_code) VALUES (?, ?, ?)",
             [(group_id, *split_ref(ref)) for ref in refs],
         )
+    product_info.carry_group_images(conn, before, {name: frozenset(refs) for name, refs in groups})
 
 
 def list_groups(conn: sqlite3.Connection) -> dict[str, list[str]]:
@@ -386,10 +407,15 @@ def build_catalog(conn: sqlite3.Connection, data_dir: Path) -> dict:
     """Os dados da página de agrupamento."""
     rows = load_product_rows(conn)
     rejected = load_rejected_pairs(conn)
+    info = product_info.load(conn)
+    groups = list_groups(conn)
     return {
-        "products": list_ref_products(rows),
+        "products": list_ref_products(rows, info),
         "suggestions": list_suggestions(rows, rejected),
-        "groups": list_groups(conn),
+        "groups": groups,
+        "group_images": {
+            name: image for name, refs in groups.items() if (image := info.group_image(name, refs))
+        },
         "notes": list_notes(conn, data_dir),
         "rejections": list_rejections(rejected),
         "price_ratio_warn": PRICE_RATIO_WARN,
@@ -434,6 +460,41 @@ def undo_rejected_pairs(conn: sqlite3.Connection, refs) -> None:
         )
 
 
+def list_product_entries(conn: sqlite3.Connection) -> list[dict]:
+    """Os produtos da página /produtos: cada grupo e cada referência fora de grupo.
+
+    descriptions são as descrições das notas (para a busca); key identifica o
+    produto nas rotas de product_info: o nome do grupo ou a referência.
+    """
+    info = product_info.load(conn)
+    refs = {product["ref"]: product for product in list_ref_products(load_product_rows(conn), info)}
+    groups = list_groups(conn)
+    grouped = {ref for members in groups.values() for ref in members}
+    entries = []
+    for name, members in groups.items():
+        found = [refs[ref] for ref in members if ref in refs]
+        entries.append({
+            "kind": product_info.GROUP, "key": name, "name": name,
+            "descriptions": [product["description"] for product in found],
+            "stores": sorted({product["store"] for product in found}),
+            "purchases": sum(product["purchases"] for product in found),
+            "image": info.group_image(name, members),
+            "own_image": name in info.group_images,
+        })
+    for ref, product in refs.items():
+        if ref in grouped:
+            continue
+        entries.append({
+            "kind": product_info.REF, "key": ref, "name": product["name"],
+            "descriptions": [product["description"]],
+            "stores": [product["store"]],
+            "purchases": product["purchases"],
+            "image": product["image"],
+            "own_image": product["image"] is not None,
+        })
+    return sorted(entries, key=lambda e: (-e["purchases"], (e["name"] or e["descriptions"][0]).casefold()))
+
+
 def find_note_pdf(conn: sqlite3.Connection, data_dir: Path, access_key: str) -> Path | None:
     row = conn.execute("SELECT source_path FROM notes WHERE access_key = ?", (access_key,)).fetchone()
     return resolve_in_data(row["source_path"], data_dir) if row else None
@@ -457,12 +518,16 @@ def export_curation(conn: sqlite3.Connection) -> str:
             row["cnpj_root"]: {"store": row["store"], "category": row["category"]}
             for row in conn.execute(STORES_QUERY)
         },
+        "product_names": product_info.list_names(conn),
     }
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def _parse_curation(text: str) -> tuple[list, list, list]:
-    """Valida o arquivo inteiro e devolve (grupos, pares, lojas) prontos para gravar."""
+def _parse_curation(text: str) -> tuple[list, list, list, list | None]:
+    """Valida o arquivo inteiro e devolve (grupos, pares, lojas, nomes) prontos para gravar.
+
+    product_names é opcional (arquivos de antes dele): ausente, os nomes amigáveis não mudam.
+    """
     try:
         data = json.loads(text)
     except ValueError as error:
@@ -507,16 +572,25 @@ def _parse_curation(text: str) -> tuple[list, list, list]:
         if not all(v is None or isinstance(v, str) for v in (store, category)):
             raise CurationFileError(f"nome e categoria da loja {root} devem ser texto")
         stores.append((root, store, category))
-    return groups, sorted(set(pairs)), stores
+
+    names = None
+    if "product_names" in data:
+        try:
+            names = product_info.validate_names(data["product_names"])
+        except product_info.ProductInfoError as error:
+            raise CurationFileError(f"product_names: {error}") from error
+    return groups, sorted(set(pairs)), stores, names
 
 
 def restore_curation(conn: sqlite3.Connection, text: str) -> None:
-    """Troca grupos, pares rejeitados e lojas pelo conteúdo do arquivo, numa transação só.
+    """Troca grupos, pares rejeitados, lojas e nomes amigáveis pelo conteúdo do arquivo, numa transação só.
+
+    Imagens não vão no arquivo (ele é versionado num repositório público): ficam como estão.
 
     O arquivo é validado inteiro antes de tocar no banco. Referências a produtos sem
     nota são aceitas: a curadoria não depende de a nota já estar importada.
     """
-    groups, pairs, stores = _parse_curation(text)
+    groups, pairs, stores, names = _parse_curation(text)
     with conn:
         _write_groups(conn, groups)
         conn.execute("DELETE FROM rejected_pairs")
@@ -526,3 +600,5 @@ def restore_curation(conn: sqlite3.Connection, text: str) -> None:
         )
         conn.execute("DELETE FROM stores")
         conn.executemany("INSERT INTO stores (cnpj_root, store, category) VALUES (?, ?, ?)", stores)
+        if names is not None:
+            product_info.replace_names(conn, names)
