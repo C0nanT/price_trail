@@ -62,4 +62,23 @@ async function submit(event) {
   }
 }
 
-form.addEventListener("submit", submit);
+// Olho da senha: alterna entre texto e pontos. No envio, volta a esconder.
+const toggle = document.getElementById("toggle-password");
+
+function showPassword(visible) {
+  form.password.type = visible ? "text" : "password";
+  toggle.setAttribute("aria-pressed", String(visible));
+  toggle.setAttribute("aria-label", visible ? "Esconder senha" : "Mostrar senha");
+  toggle.querySelector('[data-eye="open"]').hidden = visible;
+  toggle.querySelector('[data-eye="closed"]').hidden = !visible;
+}
+
+toggle.addEventListener("click", () => {
+  showPassword(form.password.type === "password");
+  form.password.focus();
+});
+
+form.addEventListener("submit", (event) => {
+  showPassword(false);
+  submit(event);
+});
