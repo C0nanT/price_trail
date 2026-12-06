@@ -8,6 +8,7 @@ const CHECKED_URL = "/api/shopping-list/checked";
 
 let checked = new Set();
 let total = 0;
+let anyImage = false; // algum item tem imagem: os sem imagem reservam o espaço, para os checkboxes alinharem
 
 function itemRow(item) {
   const li = document.createElement("li");
@@ -46,11 +47,17 @@ function itemRow(item) {
       .finally(() => { pending -= 1; });
   });
   label.append(box, text);
+  // Imagem à esquerda do checkbox.
   if (item.image) {
     const photo = document.createElement("img");
     Object.assign(photo, { src: item.image, alt: "", loading: "lazy", width: 48, height: 48 });
     photo.className = "h-12 w-12 shrink-0 rounded border border-line bg-white object-contain";
-    label.append(photo);
+    label.prepend(photo);
+  } else if (anyImage) {
+    const slot = document.createElement("span");
+    slot.className = "h-12 w-12 shrink-0";
+    slot.setAttribute("aria-hidden", "true");
+    label.prepend(slot);
   }
   li.append(label);
   return li;
@@ -118,6 +125,7 @@ el("reset").addEventListener("click", () => {
 
 Promise.all([fetchJson("/api/shopping-list"), fetchJson(CHECKED_URL)]).then(([data, saved]) => {
   current = data.sections;
+  anyImage = current.some((section) => section.items.some((item) => item.image));
   names = new Set(current.flatMap((section) => section.items.map((item) => item.name)));
   total = names.size;
   checked = new Set(saved.checked.filter((name) => names.has(name)));
